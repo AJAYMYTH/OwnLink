@@ -1,0 +1,10 @@
+name: Feature request
+description: Suggest a change to OwnLink.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do?
+      description: Describe your workflow and how Fedora, Android, or both could support it.
+    validations:
+      required: true

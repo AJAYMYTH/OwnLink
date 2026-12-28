@@ -1,0 +1,16 @@
+<resources>
+    <color name="own_canvas">#EDF2F9</color>
+    <color name="own_launcher_blue">#182B45</color>
+    <color name="own_surface">#FBFCFF</color>
+    <color name="own_ink">#18283F</color>
+    <color name="own_muted">#506078</color>
+    <color name="own_primary">#284FAD</color>
+    <color name="own_on_primary">#FFFFFF</color>
+    <color name="own_primary_container">#DBE6FF</color>
+    <color name="own_on_primary_container">#142F6B</color>
+    <color name="own_outline">#C9D5E5</color>
+    <color name="own_glass_tint">#F4F8FF</color>
+    <color name="own_glass_fallback">#F4F8FF</color>
+    <color name="own_glass_edge">#80FFFFFF</color>
+    <bool name="own_light_system_bars">true</bool>
+</resources>

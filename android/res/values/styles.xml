@@ -1,0 +1,21 @@
+<resources>
+    <style name="OwnLinkTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="colorPrimary">@color/own_primary</item>
+        <item name="colorOnPrimary">@color/own_on_primary</item>
+        <item name="colorPrimaryContainer">@color/own_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/own_on_primary_container</item>
+        <item name="colorSecondaryContainer">@color/own_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/own_on_primary_container</item>
+        <item name="colorSurface">@color/own_surface</item>
+        <item name="colorOnSurface">@color/own_ink</item>
+        <item name="colorOnSurfaceVariant">@color/own_muted</item>
+        <item name="colorOutline">@color/own_muted</item>
+        <item name="colorOutlineVariant">@color/own_outline</item>
+        <item name="android:windowBackground">@color/own_canvas</item>
+        <item name="android:statusBarColor">@color/own_canvas</item>
+        <item name="android:windowLightStatusBar">@bool/own_light_system_bars</item>
+        <item name="android:navigationBarColor">@color/own_canvas</item>
+        <item name="android:windowLightNavigationBar">@bool/own_light_system_bars</item>
+    </style>
+</resources>

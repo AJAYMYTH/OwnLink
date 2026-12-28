@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'link.own'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'link.own'
+        minSdk 28
+        targetSdk 34
+        versionCode 7
+        versionName '0.5.2'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['assets']
+        }
+    }
+
+    signingConfigs {
+        ownlink {
+            storeFile file(providers.environmentVariable('OWNLINK_ANDROID_KEYSTORE').getOrElse('.build/ownlink-debug.p12'))
+            storePassword providers.environmentVariable('OWNLINK_ANDROID_STORE_PASSWORD').getOrElse('android')
+            keyAlias providers.environmentVariable('OWNLINK_ANDROID_KEY_ALIAS').getOrElse('ownlink-debug')
+            keyPassword providers.environmentVariable('OWNLINK_ANDROID_KEY_PASSWORD').getOrElse('android')
+            storeType 'pkcs12'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.ownlink
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'com.google.zxing:core:3.5.3'
+}

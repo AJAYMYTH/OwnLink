@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Validate the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: version
+        name: Match the tag to Android and the changelog
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Release tags must look like v0.5.2.' >&2
+            exit 1
+          fi
+          version=${GITHUB_REF_NAME#v}
+          grep -Fx "        versionName '$version'" android/build.gradle
+          grep -Fx "## $GITHUB_REF_NAME" CHANGELOG.md
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test the tagged source
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  fedora:
+    name: Fedora archive (${{ matrix.arch }})
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            label: x86_64
+          - arch: arm64
+            label: aarch64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version: '1.26.x'
+      - name: Build the Fedora archive
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: scripts/build-fedora.sh "$RELEASE_VERSION" "$RELEASE_ARCH"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ownlink-release-fedora-${{ matrix.label }}
+          path: dist/OwnLink-${{ needs.version.outputs.version }}-fedora-${{ matrix.label }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Signed Android APK
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify the signed APK
+        env:
+          OWNLINK_ANDROID_KEYSTORE_BASE64: ${{ secrets.OWNLINK_ANDROID_KEYSTORE_BASE64 }}
+          OWNLINK_ANDROID_STORE_PASSWORD: ${{ secrets.OWNLINK_ANDROID_STORE_PASSWORD }}
+          OWNLINK_ANDROID_KEY_ALIAS: ${{ secrets.OWNLINK_ANDROID_KEY_ALIAS }}
+          OWNLINK_ANDROID_KEY_PASSWORD: ${{ secrets.OWNLINK_ANDROID_KEY_PASSWORD }}
+          OWNLINK_ANDROID_CERT_SHA256: ${{ vars.OWNLINK_ANDROID_CERT_SHA256 }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          : "${OWNLINK_ANDROID_KEYSTORE_BASE64:?Configure the Android signing secret.}"
+          : "${OWNLINK_ANDROID_CERT_SHA256:?Configure the expected Android certificate fingerprint.}"
+          umask 077
+          OWNLINK_ANDROID_KEYSTORE=$(mktemp "$RUNNER_TEMP/ownlink-signing.XXXXXX")
+          export OWNLINK_ANDROID_KEYSTORE
+          trap 'rm -f -- "$OWNLINK_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$OWNLINK_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$OWNLINK_ANDROID_KEYSTORE"
+          unset OWNLINK_ANDROID_KEYSTORE_BASE64
+          ./android/build.sh
+          mv -- dist/OwnLink.apk "dist/OwnLink-$RELEASE_VERSION.apk"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ownlink-release-android
+          path: dist/OwnLink-${{ needs.version.outputs.version }}.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: [version, fedora, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ownlink-release-*
+          path: release
+          merge-multiple: true
+      - name: Attach release files and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          version="$RELEASE_VERSION"
+          tag="$GITHUB_REF_NAME"
+          awk -v heading="## $tag" '
+            $0 == heading { show = 1; next }
+            /^## / && show { exit }
+            show { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/ownlink-release-notes.md"
+          cd release
+          files=("OwnLink-$version.apk" "OwnLink-$version-fedora-x86_64.tar.gz" "OwnLink-$version-fedora-aarch64.tar.gz")
+          sha256sum -- "${files[@]}" > SHA256SUMS
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == false ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --title "OwnLink $version" --notes-file "$RUNNER_TEMP/ownlink-release-notes.md"
+          fi
+          gh release upload "$tag" --clobber "${files[@]}" SHA256SUMS
+          gh release edit "$tag" --draft=false

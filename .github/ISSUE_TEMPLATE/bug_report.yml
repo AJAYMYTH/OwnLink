@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible issue with OwnLink.
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and devices
+      description: Include OwnLink versions on Fedora and Android, the Fedora version, and the phone model and Android version.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: Describe the result you saw and the result you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include Wi-Fi, hotspot, Tailscale, or Bluetooth details if relevant. Redact pairing codes, keys, personal data, and private addresses.
+    validations:
+      required: true
