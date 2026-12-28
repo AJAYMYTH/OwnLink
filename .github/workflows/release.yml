@@ -84,7 +84,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Install Android SDK components
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        uses: android-actions/setup-android@651bceb6f9ca583f16b8d75b62c36ded2ae6fc9c # v4.0.0
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build and verify the signed APK
         env:
           OWNLINK_ANDROID_KEYSTORE_BASE64: ${{ secrets.OWNLINK_ANDROID_KEYSTORE_BASE64 }}
