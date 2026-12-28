@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OwnLink
+Comment=Connect your Android phone to Fedora
+Exec=ownlink
+TryExec=ownlink
+Icon=ownlink
+Terminal=false
+Categories=Network;
+Keywords=Android;Phone;Notifications;Bluetooth;File Transfer;
+StartupWMClass=link.own.Desktop
+StartupNotify=true

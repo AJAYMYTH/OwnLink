@@ -40,7 +40,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   fedora:
-    name: Fedora archive (${{ matrix.arch }})
+    name: Fedora RPM and archive (${{ matrix.arch }})
     needs: [version, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -58,15 +58,21 @@ jobs:
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
         with:
           go-version: '1.26.x'
-      - name: Build the Fedora archive
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes rpm desktop-file-utils
+      - name: Build the Fedora RPM and archive
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
           RELEASE_ARCH: ${{ matrix.arch }}
-        run: scripts/build-fedora.sh "$RELEASE_VERSION" "$RELEASE_ARCH"
+        run: scripts/build-fedora.sh "$RELEASE_VERSION" "$RELEASE_ARCH" --rpm
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ownlink-release-fedora-${{ matrix.label }}
-          path: dist/OwnLink-${{ needs.version.outputs.version }}-fedora-${{ matrix.label }}.tar.gz
+          path: |
+            dist/OwnLink-${{ needs.version.outputs.version }}-fedora-${{ matrix.label }}.tar.gz
+            dist/ownlink-${{ needs.version.outputs.version }}-1.${{ matrix.label }}.rpm
           if-no-files-found: error
           retention-days: 7
 
@@ -142,7 +148,13 @@ jobs:
             show { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/ownlink-release-notes.md"
           cd release
-          files=("OwnLink-$version.apk" "OwnLink-$version-fedora-x86_64.tar.gz" "OwnLink-$version-fedora-aarch64.tar.gz")
+          files=(
+            "OwnLink-$version.apk"
+            "OwnLink-$version-fedora-x86_64.tar.gz"
+            "OwnLink-$version-fedora-aarch64.tar.gz"
+            "ownlink-$version-1.x86_64.rpm"
+            "ownlink-$version-1.aarch64.rpm"
+          )
           sha256sum -- "${files[@]}" > SHA256SUMS
           if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
             if [[ "$draft" == false ]]; then

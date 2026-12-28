@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.3
+
+- Install OwnLink on Fedora with an RPM for x86_64 or ARM64. The package adds OwnLink to the app menu and installs its dependencies.
+- GitHub Actions builds and publishes both RPMs with every tagged release.
+
 ## v0.5.2
 
 The first public release includes the native Fedora desktop app and the signed Android companion.

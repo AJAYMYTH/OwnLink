@@ -12,10 +12,14 @@ Both apps follow the system’s light or dark theme and use the same rounded Mat
 
 ## Install
 
-1. Download the signed APK and the Fedora archive for your architecture from [GitHub Releases](https://github.com/AJAYMYTH/OwnLink/releases/latest). Use `uname -m` on Fedora to check whether you need `x86_64` or `aarch64`.
-2. On Fedora, install GTK 4 and its Python bindings if needed with `sudo dnf install gtk4 python3-gobject`. Bluetooth calls also use PipeWire and WirePlumber.
-3. Extract the Fedora archive and run `./ownlink-desktop` from the extracted folder. It starts the background service. Keep the files in the extracted folder together.
-4. Open the signed APK on your Android phone to install it, then pair the devices.
+1. Download the Fedora RPM and signed APK from [GitHub Releases](https://github.com/AJAYMYTH/OwnLink/releases/latest). Use `uname -m` on Fedora to choose `x86_64` or `aarch64`.
+2. Install the RPM with DNF. For v0.5.3, run `sudo dnf install ./ownlink-0.5.3-1."$(uname -m)".rpm` from the download folder.
+3. Open **OwnLink** from Fedora’s app menu, or run `ownlink` in a terminal. The launcher starts the background service.
+4. Open the signed APK on your Android phone, install it, and pair the devices.
+
+The portable Fedora archives are also available. Install `gtk4` and `python3-gobject`, then extract the archive and run `./ownlink-desktop` from its folder. Bluetooth calls use PipeWire and WirePlumber.
+
+If you previously installed a per-user launcher, rename `~/.local/share/applications/ownlink.desktop` so Fedora uses the RPM’s menu entry. Your pairing and files stay in your user state directory.
 
 Each release includes `SHA256SUMS`. Run `sha256sum --check --ignore-missing SHA256SUMS` alongside the files you downloaded.
 
@@ -49,6 +53,8 @@ python3 desktop/build.py
 ./android/build.sh
 go test -buildvcs=false ./...
 ```
+
+To build Fedora release files locally, install `rpm-build` and `desktop-file-utils`, then run `scripts/build-fedora.sh 0.5.3 amd64 --rpm` or use `arm64` for ARM64. Both the RPM and the portable archive appear in `dist`.
 
 Run the Bluetooth command contract test in a private D-Bus session.
 

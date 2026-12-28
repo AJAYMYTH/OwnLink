@@ -33,15 +33,30 @@ jobs:
       - name: Test with the race detector
         run: |
           dbus-run-session -- sh -c 'OWNLINK_TEST_DBUS="$DBUS_SESSION_BUS_ADDRESS" go test -race ./...'
-      - name: Check the native launcher and release bundle
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes rpm rpm2cpio desktop-file-utils cpio
+      - name: Check the native launcher, release bundle, and RPM layout
         run: |
           python3 -m py_compile desktop/ownlink-desktop desktop/build.py
-          scripts/build-fedora.sh 0.0.0 amd64
+          scripts/build-fedora.sh 0.0.0 amd64 --rpm
           tar -xzf dist/OwnLink-0.0.0-fedora-x86_64.tar.gz -C "$RUNNER_TEMP"
           bundle="$RUNNER_TEMP/OwnLink-0.0.0-fedora-x86_64"
           "$bundle/ownlink" -help
           test -x "$bundle/ownlink-desktop"
           test -f "$bundle/ownlink-icons/hicolor/scalable/apps/ownlink.svg"
+          rpm -qp --qf '%{ARCH}\n' dist/ownlink-0.0.0-1.x86_64.rpm | grep -Fx x86_64
+          mkdir "$RUNNER_TEMP/ownlink-rpm"
+          rpm2cpio dist/ownlink-0.0.0-1.x86_64.rpm | (
+            cd "$RUNNER_TEMP/ownlink-rpm"
+            cpio -id --quiet
+            test "$(readlink -f usr/bin/ownlink)" = "$PWD/usr/libexec/ownlink/ownlink-desktop"
+            test -x usr/libexec/ownlink/ownlink-desktop
+            usr/libexec/ownlink/ownlink -help
+            desktop-file-validate usr/share/applications/ownlink.desktop
+            test -f usr/share/icons/hicolor/scalable/apps/ownlink.svg
+          )
 
   android:
     name: Android build and release lint
