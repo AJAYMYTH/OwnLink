@@ -5,12 +5,14 @@ import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -22,6 +24,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONException;
@@ -29,6 +32,7 @@ import org.json.JSONObject;
 
 public final class PhoneNotifications extends NotificationListenerService {
     private static volatile PhoneNotifications listener;
+    private static long lastBindRequest;
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
     private final LinkedHashMap<String, Pending> queue = new LinkedHashMap<>();
     private boolean scheduled;
@@ -36,7 +40,7 @@ public final class PhoneNotifications extends NotificationListenerService {
     @Override public void onListenerConnected() {
         super.onListenerConnected();
         listener = this;
-        if (!ReplySession.client(this).isEmpty()) updateReplyAvailability();
+        refreshActive();
     }
 
     @Override public void onListenerDisconnected() {
@@ -46,7 +50,19 @@ public final class PhoneNotifications extends NotificationListenerService {
 
     static boolean connected() { return listener != null; }
 
-    static void updateReplyAvailability() {
+    static synchronized void ensureConnected(Context context) {
+        if (connected() || !ReplySession.notificationAccess(context)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastBindRequest != 0 && now - lastBindRequest < 30_000) return;
+        lastBindRequest = now;
+        try {
+            requestRebind(new ComponentName(context, PhoneNotifications.class));
+        } catch (SecurityException ignored) {
+            // Android can revoke access between checking it and requesting a bind.
+        }
+    }
+
+    static void refreshActive() {
         PhoneNotifications current = listener;
         if (current == null) return;
         new Handler(Looper.getMainLooper()).post(() -> {
@@ -71,7 +87,7 @@ public final class PhoneNotifications extends NotificationListenerService {
 
     private void publish(StatusBarNotification posted, boolean quiet) {
         if (getPackageName().equals(posted.getPackageName()) || !canMirror(posted) ||
-                !Connection.preferences(this).getBoolean("mirror", false)) return;
+                !ReplySession.mirroring(this)) return;
         Connection connection = Connection.saved(this);
         if (connection == null) return;
         Notification notification = posted.getNotification();
@@ -84,7 +100,6 @@ public final class PhoneNotifications extends NotificationListenerService {
             key = keyOf(posted);
             data = new JSONObject().put("key", key).put("app", limit(appName(posted), 120))
                     .put("title", title).put("body", body);
-            if (quiet) data.put("quiet", true);
             String client = ReplySession.client(this);
             ReplyAction action = client.isEmpty() ? null : replyAction(posted);
             if (action != null) {
@@ -95,6 +110,14 @@ public final class PhoneNotifications extends NotificationListenerService {
         }
         synchronized (queue) {
             if (worker.isShutdown()) return;
+            Pending previous = queue.get(key);
+            if (quiet && (previous == null || previous.data.optBoolean("quiet") || !previous.connection.sameAs(connection))) {
+                try {
+                    data.put("quiet", true);
+                } catch (JSONException ignored) {
+                    return;
+                }
+            }
             queue.remove(key);
             queue.put(key, new Pending(key, data, connection));
             if (queue.size() > 48) queue.remove(queue.keySet().iterator().next());
@@ -117,7 +140,7 @@ public final class PhoneNotifications extends NotificationListenerService {
             pending = queue.values().iterator().next();
         }
         int retry = 0;
-        if (Connection.preferences(this).getBoolean("mirror", false) &&
+        if (ReplySession.allowed(this) &&
                 pending.connection.sameAs(Connection.saved(this)) &&
                 SystemClock.elapsedRealtime() - pending.queuedAt < 15 * 60_000) {
             try {
@@ -158,7 +181,25 @@ public final class PhoneNotifications extends NotificationListenerService {
 
     private static String body(Notification notification) {
         CharSequence expanded = notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-        return limit(expanded != null ? expanded : notification.extras.getCharSequence(Notification.EXTRA_TEXT), 1400);
+        String text = limit(expanded != null ? expanded : notification.extras.getCharSequence(Notification.EXTRA_TEXT), 1400);
+        if (!text.isEmpty()) return text;
+        Parcelable[] messages = notification.extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (Build.VERSION.SDK_INT >= 30) {
+            List<Notification.MessagingStyle.Message> items = Notification.MessagingStyle.Message.getMessagesFromBundleArray(messages);
+            for (int i = items.size() - 1; i >= 0; i--) {
+                String message = limit(items.get(i).getText(), 1400);
+                if (!message.isEmpty()) return message;
+            }
+            return "";
+        }
+        if (messages != null) {
+            for (int i = messages.length - 1; i >= 0; i--) {
+                if (!(messages[i] instanceof Bundle)) continue;
+                String message = limit(((Bundle) messages[i]).getCharSequence("text"), 1400);
+                if (!message.isEmpty()) return message;
+            }
+        }
+        return "";
     }
 
     private static String keyOf(StatusBarNotification posted) throws NoSuchAlgorithmException {

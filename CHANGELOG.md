@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.4
+
+- Set up mirroring and replies from **Alerts**. OwnLink guides you through network pairing and Android Notification access when either is needed.
+- Mirroring keeps a background connection to Fedora. Replies are optional, and the connection recovers after a network interruption.
+- See which notification permission OwnLink needs and send a test alert directly to Fedora.
+
 ## v0.5.3
 
 - Install OwnLink on Fedora with an RPM for x86_64 or ARM64. The package adds OwnLink to the app menu and installs its dependencies.
