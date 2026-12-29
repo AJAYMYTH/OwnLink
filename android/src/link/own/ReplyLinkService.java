@@ -38,15 +38,18 @@ public final class ReplyLinkService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            ReplySession.disable(this);
+            ReplySession.pause(this);
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (ReplySession.client(this).isEmpty() || !ReplySession.allowed(this)) {
+        if (!ReplySession.allowed(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (worker != null) return START_STICKY;
+        if (worker != null) {
+            synchronized (wake) { wake.notifyAll(); }
+            return START_STICKY;
+        }
         manager().createNotificationChannel(new NotificationChannel(CHANNEL, "Background connection",
                 NotificationManager.IMPORTANCE_LOW));
         displayed = "Connecting to Fedora…";
@@ -59,7 +62,7 @@ public final class ReplyLinkService extends Service {
         networks = getSystemService(ConnectivityManager.class);
         if (networks != null) networks.registerDefaultNetworkCallback(networkCallback);
         running = true;
-        worker = new Thread(this::poll, "OwnLink notification replies");
+        worker = new Thread(this::poll, "OwnLink background sync");
         worker.start();
         return START_STICKY;
     }
@@ -77,7 +80,7 @@ public final class ReplyLinkService extends Service {
                 .setContentTitle("OwnLink background connection")
                 .setContentText(text)
                 .setContentIntent(PendingIntent.getActivity(this, NOTIFICATION, open, flags))
-                .addAction(new Notification.Action.Builder(null, "Pause replies",
+                .addAction(new Notification.Action.Builder(null, "Pause sync",
                         PendingIntent.getService(this, NOTIFICATION + 1, stop, flags)).build())
                 .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
     }
@@ -86,7 +89,7 @@ public final class ReplyLinkService extends Service {
         main.post(() -> {
             if (running && !text.equals(displayed)) {
                 displayed = text;
-                manager().notify(NOTIFICATION, notification(text));
+                if (manager().areNotificationsEnabled()) manager().notify(NOTIFICATION, notification(text));
             }
         });
     }
@@ -96,20 +99,24 @@ public final class ReplyLinkService extends Service {
         while (running) {
             String client = ReplySession.client(this);
             Connection connection = Connection.saved(this);
-            if (client.isEmpty() || connection == null || !ReplySession.allowed(this)) {
+            if (connection == null || !ReplySession.allowed(this)) {
                 main.post(this::stopSelf);
                 return;
             }
-            if (!PhoneNotifications.connected()) {
-                status("Waiting for notification access");
-                pause(3);
-                continue;
-            }
             try {
-                JSONObject reply = connection.nextReply(client);
-                if (!running || !client.equals(ReplySession.client(this)) ||
+                boolean listenerReady = PhoneNotifications.connected();
+                if (!listenerReady) PhoneNotifications.ensureConnected(this);
+                boolean pollingReplies = listenerReady && !client.isEmpty();
+                JSONObject reply;
+                if (pollingReplies) {
+                    reply = connection.nextReply(client);
+                } else {
+                    connection.check();
+                    reply = null;
+                }
+                if (!running || !ReplySession.allowed(this) || !client.equals(ReplySession.client(this)) ||
                         !connection.sameAs(Connection.saved(this))) continue;
-                status("Connected to Fedora");
+                status(listenerReady ? "Connected to Fedora" : "Waiting for Android notification access");
                 if (reply != null) {
                     String outcome = ReplyLedger.deliver(this, client, reply);
                     try {
@@ -119,6 +126,7 @@ public final class ReplyLinkService extends Service {
                     }
                 }
                 delay = 2;
+                if (!pollingReplies) pause(20);
             } catch (Connection.HttpError error) {
                 status(error.code == 404 ? "Update OwnLink on Fedora" :
                         error.code == 401 ? "Check your Fedora pairing" : "Waiting for Fedora");

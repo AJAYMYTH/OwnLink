@@ -5,7 +5,6 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -63,6 +62,7 @@ import java.util.Locale;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
@@ -77,6 +77,8 @@ public final class MainActivity extends AppCompatActivity {
     private static final int ALLOW_ALERTS = 4;
     private static final int ALLOW_DIRECTORY = 5;
     private static final int ALLOW_CALL = 6;
+    private static final int ENABLE_MIRROR = 1;
+    private static final int ENABLE_REPLIES = 2;
     private static final String PERMISSION_ASKED = "permission_asked:";
     private static final String DIRECTORY_PERMISSION_ASKED = "directory_permission_asked:";
     private static final String[] DIRECTORY_PERMISSIONS = {
@@ -102,12 +104,14 @@ public final class MainActivity extends AppCompatActivity {
     private boolean directoryImported;
     private Button notificationAccess;
     private Button fileAlerts;
+    private Button testAlert;
     private Button pick;
     private Button sendShared;
     private Button refresh;
     private MaterialSwitch mirror;
     private MaterialSwitch backgroundReplies;
-    private boolean updatingReplyControl;
+    private boolean updatingAlertControls;
+    private int pendingAlertSetup;
     private Chip networkState;
     private TextView networkTitle;
     private TextView networkDetails;
@@ -170,29 +174,23 @@ public final class MainActivity extends AppCompatActivity {
             }
             updateNetwork(saved, null, false);
         }
-        mirror.setChecked(Connection.preferences(this).getBoolean("mirror", false));
-        mirror.setOnCheckedChangeListener((view, on) ->
-                {
-                    Connection.preferences(this).edit().putBoolean("mirror", on).apply();
-                    if (!on) ReplySession.disable(this);
-                    updateControls();
-                    toast.show(on ? "Mirroring enabled" : "Mirroring paused", OwnLinkToast.Kind.SUCCESS);
-                });
-        backgroundReplies.setOnCheckedChangeListener((view, on) -> {
-            if (updatingReplyControl) return;
-            try {
-                if (on) {
-                    ReplySession.enable(this);
-                    success("Background replies enabled");
-                } else {
-                    ReplySession.disable(this);
-                    message("Background replies paused.", false);
-                }
-            } catch (IllegalStateException | SecurityException error) {
-                ReplySession.disable(this);
-                message("Could not start background replies. Open OwnLink and try again.", true);
+        mirror.setOnCheckedChangeListener((view, on) -> {
+            if (updatingAlertControls) return;
+            if (on) enableAlerts(ENABLE_MIRROR);
+            else {
+                ReplySession.pause(this);
+                updateAlertControls();
+                message("Notification sync paused.", false);
             }
-            updateControls();
+        });
+        backgroundReplies.setOnCheckedChangeListener((view, on) -> {
+            if (updatingAlertControls) return;
+            if (on) enableAlerts(ENABLE_REPLIES);
+            else {
+                ReplySession.disableReplies(this);
+                updateAlertControls();
+                message("Replies paused. Notifications still sync.", false);
+            }
         });
 
         if (state != null) {
@@ -202,6 +200,7 @@ public final class MainActivity extends AppCompatActivity {
             downloadSize = state.getLong("downloadSize");
             selectedHost = state.getString("selectedHost");
             pendingNumber = state.getString("pendingNumber");
+            pendingAlertSetup = state.getInt("pendingAlertSetup");
             showTab(state.getInt("activeTab"));
         } else {
             handleShare(getIntent());
@@ -250,10 +249,12 @@ public final class MainActivity extends AppCompatActivity {
             rememberPermission(Manifest.permission.POST_NOTIFICATIONS);
         }
         if (accessState != null) updateControls();
-        try {
-            ReplySession.resume(this);
-        } catch (IllegalStateException | SecurityException error) {
-            message("Android couldn't start the background connection.", true);
+        int setup = pendingAlertSetup;
+        pendingAlertSetup = 0;
+        if (setup != 0 && ReplySession.notificationAccess(this)) {
+            enableAlerts(setup);
+        } else {
+            resumeBackgroundSync();
         }
     }
 
@@ -274,6 +275,7 @@ public final class MainActivity extends AppCompatActivity {
         state.putLong("downloadSize", downloadSize);
         state.putString("selectedHost", selectedHost);
         state.putString("pendingNumber", pendingNumber);
+        state.putInt("pendingAlertSetup", pendingAlertSetup);
         state.putInt("activeTab", activeTab);
     }
 
@@ -405,15 +407,20 @@ public final class MainActivity extends AppCompatActivity {
         mirror.setMinHeight(dp(48));
         notifications.addView(mirror);
         backgroundReplies = new MaterialSwitch(this);
-        backgroundReplies.setText("Background replies");
+        backgroundReplies.setText("Reply from Fedora");
         backgroundReplies.setTextColor(ink);
         backgroundReplies.setTextSize(16);
         backgroundReplies.setMinHeight(dp(48));
         notifications.addView(backgroundReplies);
-        notifications.addView(text("Reply from Fedora while the phone screen is off.", 14, muted));
+        notifications.addView(text("Mirroring keeps OwnLink connected in the background. Replies are available for messages whose notifications offer a reply action.", 14, muted));
+        testAlert = button("Send test alert to Fedora", false, R.drawable.nav_alerts);
+        testAlert.setOnClickListener(view -> sendTestAlert());
+        notifications.addView(testAlert);
+        LinearLayout phoneAlerts = section(alertsPage, "Alerts on this phone");
+        phoneAlerts.addView(text("Allow OwnLink to show its background connection and file alerts on Android.", 14, muted));
         fileAlerts = button("Allow file alerts", false, R.drawable.nav_alerts);
         fileAlerts.setOnClickListener(view -> requestAlerts());
-        notifications.addView(fileAlerts);
+        phoneAlerts.addView(fileAlerts);
 
         LinearLayout transfers = section(filesPage, "File sharing");
         pick = button("Send file to Fedora", true, R.drawable.ic_upload);
@@ -644,6 +651,7 @@ public final class MainActivity extends AppCompatActivity {
                 checking = false;
                 connectionProgress.setVisibility(View.INVISIBLE);
                 if (!visible || isDestroyed()) return;
+                updateAlertControls();
                 if (connection.sameAs(Connection.saved(this))) {
                     boolean wasOnline = online;
                     updateNetwork(connection, result, result != null);
@@ -705,18 +713,13 @@ public final class MainActivity extends AppCompatActivity {
         showTab(0);
         success("Device connected");
         checkConnection(false);
-        PhoneNotifications.updateReplyAvailability();
+        PhoneNotifications.refreshActive();
+        resumeBackgroundSync();
     }
 
     private void updateControls() {
         boolean linked = Connection.saved(this) != null;
-        NotificationManager notifications = getSystemService(NotificationManager.class);
-        boolean allowed = notifications.isNotificationListenerAccessGranted(new ComponentName(this, PhoneNotifications.class));
-        accessState.setText(allowed ? "Notification access granted." : "Allow OwnLink to read the notifications you want to mirror.");
-        notificationAccess.setText(allowed ? "Manage notification access" : "Allow notification access");
-        boolean canAskForAlerts = Build.VERSION.SDK_INT >= 33 && !notifications.areNotificationsEnabled()
-                && !permissionRemembered(Manifest.permission.POST_NOTIFICATIONS);
-        fileAlerts.setText(canAskForAlerts ? "Allow file alerts" : "File alert settings");
+        updateAlertControls();
         connect.setEnabled(!busy);
         server.setEnabled(!busy);
         key.setEnabled(!busy);
@@ -727,13 +730,74 @@ public final class MainActivity extends AppCompatActivity {
         scan.setEnabled(!busy);
         nearby.setEnabled(!busy);
         updateDirectoryControls(linked);
-        mirror.setEnabled(linked && allowed);
-        boolean enabled = !ReplySession.client(this).isEmpty();
-        backgroundReplies.setEnabled(enabled || (linked && allowed && mirror.isChecked()));
-        updatingReplyControl = true;
-        backgroundReplies.setChecked(enabled);
-        updatingReplyControl = false;
         for (int i = 0; i < files.getChildCount(); i++) files.getChildAt(i).setEnabled(!busy);
+    }
+
+    private void updateAlertControls() {
+        boolean allowed = ReplySession.notificationAccess(this);
+        boolean linked = Connection.saved(this) != null;
+        boolean mirroring = ReplySession.mirroring(this);
+        if (!linked) {
+            accessState.setText("Pair with Fedora in Status to send notifications and replies.");
+        } else if (!allowed) {
+            accessState.setText("Turn on OwnLink in Android’s Notification access settings to sync alerts from other apps.");
+        } else if (!PhoneNotifications.connected()) {
+            accessState.setText("Notification access granted. Waiting for Android to connect the listener.");
+        } else {
+            accessState.setText(mirroring ? "Notification mirroring is on." : "Notification access granted. Turn on mirroring or replies.");
+        }
+        notificationAccess.setText(allowed ? "Manage notification access" : "Allow notification access");
+        boolean canAskForAlerts = Build.VERSION.SDK_INT >= 33
+                && !getSystemService(NotificationManager.class).areNotificationsEnabled()
+                && !permissionRemembered(Manifest.permission.POST_NOTIFICATIONS);
+        fileAlerts.setText(canAskForAlerts ? "Allow OwnLink alerts" : "OwnLink alert settings");
+        testAlert.setEnabled(linked && !busy);
+        updatingAlertControls = true;
+        mirror.setChecked(mirroring);
+        backgroundReplies.setChecked(mirroring && !ReplySession.client(this).isEmpty());
+        updatingAlertControls = false;
+    }
+
+    private void enableAlerts(int setup) {
+        if (Connection.saved(this) == null) {
+            updateAlertControls();
+            showTab(0);
+            message("Pair with Fedora in Status to sync alerts. Bluetooth calling uses a separate connection.", true);
+            return;
+        }
+        if (!ReplySession.notificationAccess(this)) {
+            pendingAlertSetup = setup;
+            updateAlertControls();
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            return;
+        }
+        try {
+            boolean replies = setup == ENABLE_REPLIES;
+            ReplySession.enable(this, replies);
+            success(replies ? "Mirroring and replies enabled." : "Background notification sync enabled.");
+        } catch (IllegalStateException | SecurityException error) {
+            message("Android couldn’t start background sync. Reopen OwnLink to try again.", true);
+        }
+        updateAlertControls();
+    }
+
+    private void resumeBackgroundSync() {
+        try {
+            ReplySession.resume(this);
+        } catch (IllegalStateException | SecurityException error) {
+            message("Android couldn’t start background sync. Reopen OwnLink to try again.", true);
+        }
+    }
+
+    private void sendTestAlert() {
+        Connection connection = Connection.saved(this);
+        if (connection == null) return;
+        run("Sending a test alert…", () -> {
+            connection.notify(new JSONObject().put("key", UUID.randomUUID().toString())
+                    .put("app", "OwnLink").put("title", "Test alert")
+                    .put("body", "Your phone reached Fedora."));
+            return () -> success("Fedora accepted the test alert. Open Alerts on Fedora to see it.");
+        });
     }
 
     private void openScanner(String host) {
